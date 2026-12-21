@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name            Mobile.de Ausstattungssuche mit modernem Popup & Import/Export (Generalisiertes Merging mit Merge-Konfiguration)
 // @namespace       https://github.com/jxnxtxan/Mobile.de
-// @version         2.16.57
+// @version         2.16.59
 // @author          jxnxtxan
 // @description     Sucht bestimmte Ausstattungen & Technische Daten auf mobile.de. Preisbewertung mit Ausstattungs-Korrektur (VIP + SRP). Token-basierte Match-Engine, SPA-Robustheit, Konfig-Popup mit Filter, Drag&Drop, Reset, Backup und Schema-Versionierung.
 // @description:en  Highlights chosen equipment and technical data on mobile.de listings and rates used-car prices adjusted for equipment (detail and search result pages). Config popup with import/export.
@@ -30,7 +30,7 @@
 (function () {
   'use strict';
 
-  const SCHEMA_VERSION = 13;
+  const SCHEMA_VERSION = 14;
   const PAGE_UI_Z_INDEX = 2147483e3;
   const POPUP_OVERLAY_Z_INDEX = 2147483647;
   const STORAGE_KEYS = {
@@ -191,8 +191,8 @@ aufschlagModus: "prozent",
     { begriffe: ["aussen innen mit abblendautomat", "aussen innenspiegel mit abblendautomatik", "aeussen innen mit abblendautomatik", "aussen innenspiegel mit abblendautomatik und regensensor", "innen aussen spiegel abblend"], anzeige: "Außen-/Innenspiegel automatisch abblendend", aktiv: true },
     { begriffe: ["spiegel klappbar", "elek spiegel klapp", "außenspiegel anklappbar", "außenspiegel klappbar", "aussenspiegel elektr anklapp", "spiegel elektr anklappbar"], anzeige: "Außenspiegel anklappbar", aktiv: true },
     { begriffe: ["aussenspiegel mit abblendautomatik", "aeussenspiegel mit abblendautomatik"], anzeige: "Außenspiegel automatisch abblendend", aktiv: true },
-    { begriffe: ["außenspiegel heizung", "außenspiegel beheiz", "außenspiegel heiz", "verstell und heizbar", "aussenspiegel verstell heizbar", "heizbar beide", "elektr verstell heizbar", "verstell heizbar beide"], anzeige: "Außenspiegel beheizbar", aktiv: true },
-    { begriffe: ["außenspiegel elek verst", "elek spiegel", "aussenspiegel elektr verstell", "elektr verstell"], anzeige: "Außenspiegel elektr. verstellbar", aktiv: true },
+    { begriffe: ["außenspiegel heizung", "außenspiegel beheiz", "außenspiegel heiz", "spiegel verstell und heizbar", "aussenspiegel verstell heizbar", "spiegel heizbar", "spiegel beheiz", "spiegel verstell heizbar"], anzeige: "Außenspiegel beheizbar", aktiv: true },
+    { begriffe: ["außenspiegel elek verst", "elek spiegel", "aussenspiegel elektr verstell", "spiegel elektr verstell"], anzeige: "Außenspiegel elektr. verstellbar", aktiv: true },
     { begriffe: ["bang & olufsen", "b&o", "bang olufsen"], anzeige: "Bang & Olufsen Sound System", farbe: "red", aktiv: true, nurInFeatures: true },
     { begriffe: ["beats"], anzeige: "Beats Sound System", farbe: "red", aktiv: true, nurInFeatures: true },
     { begriffe: ["berganfahrassist", "berganfahr", "hill start", "hill hold", "anfahrassist"], anzeige: "Berganfahrassistent", aktiv: true },
@@ -692,6 +692,20 @@ aufschlagModus: "prozent",
     }
     return merged;
   }
+  function removeSpiegellessMirrorBegriffe(userConfig, storedVersion) {
+    if (!Array.isArray(userConfig)) return userConfig;
+    if (typeof storedVersion === "number" && storedVersion >= 14) return userConfig;
+    const obsolete = {
+      "außenspiegel beheizbar": ["verstell und heizbar", "heizbar beide", "elektr verstell heizbar", "verstell heizbar beide"],
+      "außenspiegel elektr. verstellbar": ["elektr verstell"]
+    };
+    return userConfig.map((item) => {
+      const drop = obsolete[(item.anzeige || "").trim().toLowerCase()];
+      if (!drop || !Array.isArray(item.begriffe)) return item;
+      const begriffe = item.begriffe.filter((b) => !drop.includes(String(b).toLowerCase().trim()));
+      return begriffe.length === item.begriffe.length ? item : { ...item, begriffe };
+    });
+  }
   function migrateAusstattungFavorit(userConfig) {
     if (!Array.isArray(userConfig)) return userConfig;
     let updated = false;
@@ -778,6 +792,7 @@ aufschlagModus: "prozent",
       next = migrateAusstattungFavorit(next);
       next = migrateAusstattungPreisGewicht(next);
       next = dedupeAmbiguousBegriffeAcrossConfigs(next);
+      next = removeSpiegellessMirrorBegriffe(next, stored);
       speichereConfig(STORAGE_KEYS.config, next);
     }
     const userMerge = ladeConfig(STORAGE_KEYS.mergeGroups);
@@ -965,7 +980,7 @@ aufschlagModus: "prozent",
   }
   function cleanText(text) {
     if (!text) return "";
-    return String(text).normalize("NFC").replace(/([a-zäöüß])([A-ZÄÖÜ])/g, "$1 $2").replace(/ä/g, "ae").replace(/Ä/g, "Ae").replace(/ö/g, "oe").replace(/Ö/g, "Oe").replace(/ü/g, "ue").replace(/Ü/g, "Ue").replace(/ß/g, "ss").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[–—\-]+/g, " ").replace(/[\n\r\t]+/g, " ").replace(/[,;:|()\[\]"'\/+]/g, " ").replace(/\s{2,}/g, " ").trim().toLowerCase();
+    return String(text).normalize("NFC").replace(/(Ad)Blue|(Car)Play|(Iso)Fix/g, (m) => m.charAt(0) + m.slice(1).toLowerCase()).replace(/([a-zäöüß])([A-ZÄÖÜ])/g, "$1 $2").replace(/ä/g, "ae").replace(/Ä/g, "Ae").replace(/ö/g, "oe").replace(/Ö/g, "Oe").replace(/ü/g, "ue").replace(/Ü/g, "Ue").replace(/ß/g, "ss").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[–—\-]+/g, " ").replace(/[\n\r\t]+/g, " ").replace(/[,;:|()\[\]"'\/+]/g, " ").replace(/\s{2,}/g, " ").trim().toLowerCase();
   }
   function tokenize(text) {
     const cleaned = cleanText(text);
@@ -1060,6 +1075,13 @@ aufschlagModus: "prozent",
     }
     return best;
   }
+  const NEGATIONS = new Set(["ohne", "kein", "keine", "keinen"]);
+  const NEGATION_FILLER = /^(elektr|elek|elektrisch[a-z]*|automatisch[a-z]*)\.?$/;
+  function isNegatedMatch(tokens, window2) {
+    const prev = tokens[window2.startIdx - 1];
+    if (NEGATIONS.has(prev)) return true;
+    return NEGATIONS.has(tokens[window2.startIdx - 2]) && NEGATION_FILLER.test(prev || "");
+  }
   function isForbiddenInWindow(tokens, window2, verboten) {
     if (!verboten || verboten.length === 0) return false;
     const slice = tokens.slice(window2.startIdx, window2.endIdx + 1).join(" ");
@@ -1091,7 +1113,7 @@ aufschlagModus: "prozent",
           if (parts.length === 0) continue;
           const maxGap = getMaxWordGap(parts.length);
           const window2 = matchInTokens(src.tokens, parts, maxGap, compound);
-          if (!window2) continue;
+          if (!window2 || isNegatedMatch(src.tokens, window2)) continue;
           if (cfg.verboten && cfg.verboten.length > 0) {
             const forbiddenParts = cfg.verboten.map((v) => cleanText(v)).filter(Boolean);
             if (isForbiddenInWindow(src.tokens, window2, forbiddenParts)) {
@@ -1445,6 +1467,12 @@ aufschlagModus: "prozent",
     }
     return inter / (A.size + B.size - inter);
   }
+  function labelContains(rawLabel, candidate, compound) {
+    const tokens = tokenize(rawLabel);
+    const parts = tokenize(candidate);
+    const window2 = matchInTokens(tokens, parts, getMaxWordGap(parts.length), compound);
+    return !!window2 && !isNegatedMatch(tokens, window2);
+  }
   function stringsMatchForHighlight(rawLabel, hit) {
     const r = cleanText(rawLabel);
     if (!r) return false;
@@ -1453,20 +1481,20 @@ aufschlagModus: "prozent",
       const c = cleanText(raw);
       if (!c) continue;
       if (r === c) return true;
-      if (r.length >= 4 && c.length >= 4 && (r.includes(c) || c.includes(r))) return true;
+      if (raw !== hit.snippet && labelContains(rawLabel, raw)) return true;
       if (tokenJaccard(rawLabel, raw) >= 0.6) return true;
     }
     return false;
   }
-  function rawLabelMatchQuality(r, rawLabel, candidate) {
+  function rawLabelMatchQuality(r, rawLabel, candidate, compound) {
     const c = cleanText(candidate || "");
     if (!c) return { quality: 0, len: 0 };
     if (c === r) return { quality: 3, len: c.length };
-    if (!stringsMatchForHighlight(rawLabel, { anzeige: candidate, begriff: candidate })) {
-      return { quality: 0, len: 0 };
+    if (labelContains(rawLabel, candidate, compound)) return { quality: 2, len: c.length };
+    if (!/\b(ohne|kein|keine|keinen)\b/.test(r) && tokenJaccard(rawLabel, candidate) >= 0.6) {
+      return { quality: 1, len: 0 };
     }
-    if (r.includes(c)) return { quality: 2, len: c.length };
-    return { quality: 1, len: 0 };
+    return { quality: 0, len: 0 };
   }
   function findConfigEntryForRawLabel(rawLabel) {
     const r = cleanText(rawLabel);
@@ -1476,9 +1504,10 @@ aufschlagModus: "prozent",
     let bestLen = -1;
     for (const cfg of runtimeState.suchKonfigurationen) {
       if (!cfg) continue;
+      if ((cfg.verboten || []).some((v) => cleanText(v) && r.includes(cleanText(v)))) continue;
       const candidates = [cfg.anzeige].concat(Array.isArray(cfg.begriffe) ? cfg.begriffe : []);
       for (const cand of candidates) {
-        const { quality, len } = rawLabelMatchQuality(r, rawLabel, cand);
+        const { quality, len } = rawLabelMatchQuality(r, rawLabel, cand, cfg.compound === true);
         if (quality === 0) continue;
         if (quality > bestQuality || quality === bestQuality && len > bestLen) {
           best = cfg;
@@ -3087,14 +3116,29 @@ Kontext: …${item.snippet}…` : "";
     } catch (e) {
     }
   }
+  const COHORT_GENERATION_KEY = PRICE_COHORT_CACHE_PREFIX + "_generation";
+  function cohortContentSignature(items) {
+    return (items || []).map((it) => it ? it.id + ":" + it.priceGross + ":" + (it.equipment ? it.equipment.score : "") : "").sort().join(",");
+  }
+  function readCohortGeneration() {
+    try {
+      return localStorage.getItem(COHORT_GENERATION_KEY) || "0";
+    } catch (e) {
+      return "0";
+    }
+  }
   function writeCohortCache(key, items) {
     try {
+      const before = cohortContentSignature(readCohortCache(key));
       writePriceDataStoreCohort(key, items, Date.now());
       localStorage.setItem(cohortCacheStorageKey(key), JSON.stringify({
         ts: Date.now(),
         items
       }));
-      notifyCohortCacheUpdated();
+      if (cohortContentSignature(readCohortCache(key)) !== before) {
+        localStorage.setItem(COHORT_GENERATION_KEY, String(Date.now()) + Math.random().toString(36).slice(2, 6));
+        notifyCohortCacheUpdated();
+      }
     } catch (e) {
     }
   }
@@ -3134,13 +3178,49 @@ Kontext: …${item.snippet}…` : "";
     });
     return [...byId.values()];
   }
+  function prunePriceStorage(storage, nowTs) {
+    const now = Date.now();
+    const rules = [
+      [PRICE_RATING_UI_CACHE_PREFIX, PRICE_RATING_UI_CACHE_TTL_MS],
+      [PRICE_VIP_EQUIP_CACHE_PREFIX, PRICE_COHORT_CACHE_TTL_MS],
+      [PRICE_COHORT_CACHE_PREFIX, PRICE_COHORT_CACHE_TTL_MS]
+    ];
+    let removed = 0;
+    try {
+      const target = storage || localStorage;
+      const keys = [];
+      for (let i = 0; i < target.length; i++) keys.push(target.key(i));
+      keys.forEach((key) => {
+        const rule = rules.find(([prefix]) => String(key).startsWith(prefix));
+        if (!rule || key === PRICE_COHORT_CACHE_PREFIX + "_updated" || key === COHORT_GENERATION_KEY) return;
+        let ts = 0;
+        try {
+          ts = JSON.parse(target.getItem(key)).ts || 0;
+        } catch (e) {
+        }
+        if (now - ts <= rule[1]) return;
+        target.removeItem(key);
+        removed++;
+      });
+    } catch (e) {
+    }
+    return removed;
+  }
+  let priceStoreReadMemo = { raw: null, store: null };
+  function readPriceDataStoreReadonly() {
+    const raw = localStorage.getItem(PRICE_DATA_STORE_KEY);
+    if (!priceStoreReadMemo.store || priceStoreReadMemo.raw !== raw) {
+      priceStoreReadMemo = { raw, store: readPriceDataStore() };
+    }
+    return priceStoreReadMemo.store;
+  }
   function vipEquipCacheStorageKey(adId) {
     return PRICE_VIP_EQUIP_CACHE_PREFIX + String(adId || "");
   }
   function readVipEquipCache(adId) {
     if (!adId) return null;
     try {
-      const store = readPriceDataStore();
+      const store = readPriceDataStoreReadonly();
       const ad = store.adsById[String(adId)];
       if (ad && ad.equipmentFromVipCache && ad.equipment && typeof ad.equipment.score === "number") {
         return ad.equipment;
@@ -3327,6 +3407,7 @@ Kontext: …${item.snippet}…` : "";
   function syncCohortCacheFromSearchPage() {
     if (!isSearchResultsPage()) return;
     const items = cohortItemsFromSearchPage(null);
+    const generationBefore = readCohortGeneration();
     if (items.length < 3) {
       priceRatingDebugLog("SRP-Cache-Sync übersprungen: zu wenige SRP-Treffer", { count: items.length });
       return;
@@ -3394,7 +3475,12 @@ Kontext: …${item.snippet}…` : "";
       priceRatingDebugLog("SRP-Cache-Sync übersprungen: modellgenaue Kohorten zu klein", { groups: byKey.size });
       return;
     }
-    notifyCohortCacheUpdated();
+    if (readCohortGeneration() !== generationBefore) {
+      document.querySelectorAll("[data-mobilede-price-rated]").forEach((el) => {
+        if (el.dataset.mobiledePriceRated !== "pending") delete el.dataset.mobiledePriceRated;
+      });
+      scanSrpPriceBadges();
+    }
     const top = [...byKey.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 6).map(([key, list]) => ({ cacheKey: key, count: list.length }));
     priceRatingDebugLog("Kohorten aus SRP gecacht", {
       totalItems: items.length,
@@ -3695,7 +3781,7 @@ Kontext: …${item.snippet}…` : "";
     return (amounts[mid] + amounts[mid + 1]) / 2;
   }
   function clampAdjust(base, delta, maxPct) {
-    const cap = base * (maxPct || 0.12);
+    const cap = base * (maxPct || PRICE_RATING_DEFAULT.maxAdjustPct);
     if (delta > cap) return cap;
     if (delta < -cap) return -cap;
     return delta;
@@ -3711,7 +3797,7 @@ Kontext: …${item.snippet}…` : "";
   }
   const MIN_KNOWN_EQUIPMENT_COMPARABLES = 3;
   function equipmentAdjustCapPct(maxAdjustPct, baseSource) {
-    const cap = typeof maxAdjustPct === "number" ? maxAdjustPct : 0.12;
+    const cap = typeof maxAdjustPct === "number" ? maxAdjustPct : PRICE_RATING_DEFAULT.maxAdjustPct;
     return baseSource === "mobile" ? cap / 2 : cap;
   }
   function equipmentBaseline(comparables, equipScores) {
@@ -3863,6 +3949,9 @@ Kontext: …${item.snippet}…` : "";
     if (cohortRes && cohortRes.cacheKey) rating.cohortCacheKey = cohortRes.cacheKey;
     return rating;
   }
+  function formatOneDecimal(n) {
+    return n.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  }
   function formatCohortCountText(rating, opts) {
     const forModal = opts && opts.forModal;
     let txt = forModal ? rating.cohortCount + " Vergleichsfahrzeuge" : "Vergleich: " + rating.cohortCount + " Fahrzeuge";
@@ -3883,12 +3972,23 @@ Kontext: …${item.snippet}…` : "";
     }
     return txt;
   }
+  function ratingCacheSignature() {
+    const text = JSON.stringify([
+      getPriceRating(runtimeState.featureFlags),
+      runtimeState.suchKonfigurationen,
+      runtimeState.mergeGruppenConfig
+    ]);
+    let hash = 5381;
+    for (let i = 0; i < text.length; i++) hash = (hash * 33 ^ text.charCodeAt(i)) >>> 0;
+    return hash.toString(36) + "|" + readCohortGeneration();
+  }
   function readRatingCache(adId) {
     try {
       const raw = sessionStorage.getItem(PRICE_RATING_CACHE_PREFIX + adId);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (!parsed || Date.now() - parsed.ts > PRICE_COHORT_CACHE_TTL_MS) return null;
+      if (parsed.sig !== ratingCacheSignature()) return null;
       return parsed.rating;
     } catch (e) {
       return null;
@@ -3901,6 +4001,7 @@ Kontext: …${item.snippet}…` : "";
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (!parsed || Date.now() - (parsed.ts || 0) > PRICE_RATING_UI_CACHE_TTL_MS) return null;
+      if (parsed.sig !== ratingCacheSignature()) return null;
       return parsed.rating || null;
     } catch (e) {
       return null;
@@ -3908,12 +4009,15 @@ Kontext: …${item.snippet}…` : "";
   }
   function writeRatingCache(adId, rating) {
     try {
+      const sig = ratingCacheSignature();
       sessionStorage.setItem(PRICE_RATING_CACHE_PREFIX + adId, JSON.stringify({
         ts: Date.now(),
+        sig,
         rating
       }));
       localStorage.setItem(PRICE_RATING_UI_CACHE_PREFIX + adId, JSON.stringify({
         ts: Date.now(),
+        sig,
         rating
       }));
     } catch (e) {
@@ -4147,10 +4251,10 @@ Kontext: …${item.snippet}…` : "";
       }
     }
     const p1 = document.createElement("p");
-    p1.textContent = rating.label + " — Angebot " + rating.price.toLocaleString("de-DE") + " € vs. erwartet ~" + rating.adjustedExpected.toLocaleString("de-DE") + " € (" + (rating.devEuro >= 0 ? "+" : "") + rating.devEuro.toLocaleString("de-DE") + " €, " + (rating.devPct * 100).toFixed(1) + " %).";
+    p1.textContent = rating.label + " — Angebot " + rating.price.toLocaleString("de-DE") + " € vs. erwartet ~" + rating.adjustedExpected.toLocaleString("de-DE") + " € (" + (rating.devEuro >= 0 ? "+" : "") + rating.devEuro.toLocaleString("de-DE") + " €, " + formatOneDecimal(rating.devPct * 100) + " %).";
     box.appendChild(p1);
     const p2 = document.createElement("p");
-    p2.textContent = formatCohortCountText(rating, { forModal: true }) + ". Basispreis Median: " + rating.basePrice.toLocaleString("de-DE") + " €. Ausstattung: dein Score " + rating.ownScore.toFixed(1) + " vs. Median " + (rating.medianEquip || 0).toFixed(1) + (rating.equipBasis === "known" ? " (aus " + rating.equipKnownCount + " Fahrzeugen mit Detaildaten)" : " (unbekannte Ausstattung = 0)") + " (Δ " + rating.equipDelta.toFixed(1) + (typeof rating.euroProPunkt === "number" ? " × " + rating.euroProPunkt.toLocaleString("de-DE") + " €/Punkt" + (rating.aufschlagModus === "euro" ? "" : " (" + formatPunktProzent(getPriceRating(runtimeState.featureFlags).punktZuProzent) + " vom Basispreis)") : "") + " → " + (rating.adjustEuro >= 0 ? "+" : "") + rating.adjustEuro.toLocaleString("de-DE") + " €" + (typeof rating.adjustCapPct === "number" ? ", max. " + Math.round(rating.adjustCapPct * 100) + " %" + (rating.baseSource === "mobile" ? " — halbe Kappung auf mobile.de-Marktpreis" : "") : "") + ").";
+    p2.textContent = formatCohortCountText(rating, { forModal: true }) + ". Basispreis Median: " + rating.basePrice.toLocaleString("de-DE") + " €. Ausstattung: dein Score " + formatOneDecimal(rating.ownScore) + " vs. Median " + formatOneDecimal(rating.medianEquip || 0) + (rating.equipBasis === "known" ? " (aus " + rating.equipKnownCount + " Fahrzeugen mit Detaildaten)" : " (unbekannte Ausstattung = 0)") + " (Δ " + formatOneDecimal(rating.equipDelta) + (typeof rating.euroProPunkt === "number" ? " × " + rating.euroProPunkt.toLocaleString("de-DE") + " €/Punkt" + (rating.aufschlagModus === "euro" ? "" : " (" + formatPunktProzent(getPriceRating(runtimeState.featureFlags).punktZuProzent) + " vom Basispreis)") : "") + " → " + (rating.adjustEuro >= 0 ? "+" : "") + rating.adjustEuro.toLocaleString("de-DE") + " €" + (typeof rating.adjustCapPct === "number" ? ", max. " + Math.round(rating.adjustCapPct * 100) + " %" + (rating.baseSource === "mobile" ? " — halbe Kappung auf mobile.de-Marktpreis" : "") : "") + ").";
     box.appendChild(p2);
     if (rating.mobileLabel) {
       const pm = document.createElement("p");
@@ -4161,7 +4265,7 @@ Kontext: …${item.snippet}…` : "";
       const ul = document.createElement("ul");
       rating.breakdown.forEach((b) => {
         const li = document.createElement("li");
-        li.textContent = b.label + " (" + b.weight + " Pkt., " + b.source + ")";
+        li.textContent = b.label + " (" + b.weight.toLocaleString("de-DE") + " Pkt., " + b.source + ")";
         ul.appendChild(li);
       });
       box.appendChild(ul);
@@ -4311,11 +4415,16 @@ Kontext: …${item.snippet}…` : "";
     inflightRatingByAdId.set(adId, p);
     return p;
   }
+  function equipmentSignature(equipment) {
+    if (!equipment || typeof equipment.score !== "number") return "";
+    return equipment.score + "|" + (equipment.breakdown || []).map((b) => JSON.stringify(b)).sort().join(",");
+  }
   function syncVipEquipmentCache(profile) {
     if (!profile || !profile.id || !isVehicleDetailPage()) return;
     persistVipCohortAnchor(profile, getPriceRating(runtimeState.featureFlags));
     const equipment = equipmentFingerprintFromProfile(profile);
     if (equipment && typeof equipment.score === "number") {
+      const changed = equipmentSignature(readVipEquipCache(profile.id)) !== equipmentSignature(equipment);
       writeVipEquipCache(profile.id, equipment);
       priceRatingDebugLog("VIP-Ausstattung gecacht", {
         adId: profile.id,
@@ -4323,10 +4432,7 @@ Kontext: …${item.snippet}…` : "";
         features: equipment.breakdown.length,
         fromDescription: equipment.breakdown.some((b) => b.source === "description" || b.source === "match")
       });
-      try {
-        localStorage.setItem(PRICE_COHORT_CACHE_PREFIX + "_updated", String(Date.now()));
-      } catch (e) {
-      }
+      if (changed) notifyCohortCacheUpdated();
     }
   }
   function invalidateVipRatingCacheForReload() {
@@ -4667,7 +4773,6 @@ features: [...card.querySelectorAll('[data-testid="highlights-item"]')].map((el)
     badge.innerHTML = "";
     if (!rating || !rating.ok) {
       badge.remove();
-      delete card.dataset.mobiledePriceRated;
       return;
     }
     const unsure = ratingUnsureReason(rating);
@@ -4819,6 +4924,9 @@ features: [...card.querySelectorAll('[data-testid="highlights-item"]')].map((el)
       if (srpPriceRatingIo) srpPriceRatingIo.observe(card);
       else enqueueSrpCard(card);
     });
+  }
+  function scanSrpPriceBadges() {
+    scanSrpPriceBadgesInRoots([document.body]);
   }
   function clearPriceRatingUi() {
     document.querySelectorAll(".mobilede-price-rating, .mobilede-srp-price-badge").forEach((el) => el.remove());
@@ -5561,6 +5669,8 @@ features: [...card.querySelectorAll('[data-testid="highlights-item"]')].map((el)
       return isRelevantContentElement(el2);
     }
     if (isIgnoredNode(mutation.target)) return false;
+    const elements = [...mutation.addedNodes, ...mutation.removedNodes].filter((n) => n.nodeType === 1);
+    if (elements.length && elements.every(isIgnoredNode)) return false;
     for (const node of mutation.addedNodes) {
       if (node.nodeType === 1 && !isIgnoredNode(node)) return true;
     }
@@ -6034,6 +6144,7 @@ features: [...card.querySelectorAll('[data-testid="highlights-item"]')].map((el)
     });
   }
   function initApp() {
+    prunePriceStorage();
     if (isVehicleDetailPage()) invalidateVipRatingCacheForReload();
     window.addEventListener("popstate", onUrlChange);
     window.addEventListener("hashchange", onUrlChange);
@@ -6051,6 +6162,17 @@ features: [...card.querySelectorAll('[data-testid="highlights-item"]')].map((el)
     scheduleTask("rating:srp-observer-init", "rating", () => ensureSrpPriceRatingObserver());
     scheduleTask("ui:debug-log-cards-init", "ui", () => syncDebugLogCardsOnPage());
   }
+  function findInvalidImportList(obj) {
+    const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+    const stringList = (v) => v == null || Array.isArray(v) && v.every((x) => typeof x === "string");
+    const optionalString = (v) => v == null || typeof v === "string";
+    const rules = {
+      suchKonfigurationen: (e) => optionalString(e.anzeige) && stringList(e.begriffe) && stringList(e.verboten),
+      techDataKonfigurationen: (e) => optionalString(e.begriff),
+      mergeGruppenConfig: (e) => optionalString(e.basis) && stringList(e.order)
+    };
+    return Object.keys(rules).find((key) => Array.isArray(obj[key]) && !obj[key].every((e) => isObject(e) && rules[key](e))) || "";
+  }
   function summarizeConfigImport(text, currentSchema) {
     const raw = String(text || "").trim();
     if (!raw) return { ok: false, empty: true, message: "" };
@@ -6062,6 +6184,10 @@ features: [...card.querySelectorAll('[data-testid="highlights-item"]')].map((el)
     }
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
       return { ok: false, message: "Kein Konfigurations-Objekt erkannt." };
+    }
+    const invalid = findInvalidImportList(obj);
+    if (invalid) {
+      return { ok: false, message: "Ungültiger Eintrag in „" + invalid + "“ — nichts importiert." };
     }
     const parts = [];
     const count = (arr, one, many) => arr.length + " " + (arr.length === 1 ? one : many);
@@ -6249,8 +6375,7 @@ features: [...card.querySelectorAll('[data-testid="highlights-item"]')].map((el)
     let selectedMergeIndex = null;
     const konfigHelpPanels = {};
     const helpExpandedByTab = { aus: false, tech: false, merge: false, ie: false, config: false };
-    const SCRIPT_UI_VERSION = "2.16.57";
-    const pageWindow = getUnsafeWindow();
+    const SCRIPT_UI_VERSION = "2.16.59";
     let ausSort = { key: "config", dir: "asc" };
     let techSort = { key: "config", dir: "asc" };
     let mergeSort = { key: "config", dir: "asc" };
@@ -6273,28 +6398,37 @@ features: [...card.querySelectorAll('[data-testid="highlights-item"]')].map((el)
     function markDirty() {
       recomputeDirty();
     }
-    function normStrList(arr) {
-      return [...arr || []].map((s) => cleanText(s)).filter(Boolean).sort();
-    }
     function arrayChangeSummary(before, after) {
-      const b = normStrList(before);
-      const a = normStrList(after);
+      const list = (arr) => [...arr || []].map((s) => String(s).trim()).filter(Boolean);
+      const b = list(before);
+      const a = list(after);
       if (JSON.stringify(b) === JSON.stringify(a)) return null;
-      const bSet = new Set(b);
-      const aSet = new Set(a);
-      let added = 0;
-      let removed = 0;
-      a.forEach((x) => {
-        if (!bSet.has(x)) added++;
-      });
-      b.forEach((x) => {
-        if (!aSet.has(x)) removed++;
-      });
-      if (added === 0 && removed === 0) return "geändert";
+      const bSet = new Set(b.map(cleanText));
+      const aSet = new Set(a.map(cleanText));
+      const added = [...aSet].filter((x) => !bSet.has(x)).length;
+      const removed = [...bSet].filter((x) => !aSet.has(x)).length;
+      if (added === 0 && removed === 0) {
+        return [...b].sort().join("\0") === [...a].sort().join("\0") ? "Reihenfolge" : "geändert";
+      }
       const parts = [];
       if (added > 0) parts.push("+" + added);
       if (removed > 0) parts.push("−" + removed);
       return parts.join(" / ");
+    }
+    function renameAndCountLines(baseline, current, field) {
+      const lines = [];
+      const names = (list) => list.map((i) => String(i[field] || "").trim());
+      const before = names(baseline);
+      const after = names(current);
+      const gone = before.filter((n) => !after.includes(n));
+      after.filter((n) => n && !before.includes(n)).forEach((n) => {
+        const old = gone.find((o) => cleanText(o) === cleanText(n));
+        if (old) lines.push("✎ " + old + " → " + n);
+      });
+      if (baseline.length !== current.length) {
+        lines.push("Anzahl Einträge: " + baseline.length + " → " + current.length);
+      }
+      return lines;
     }
     function orderChangedByKey(baseline, current, keyFn) {
       const bKeys = baseline.map(keyFn);
@@ -6361,6 +6495,8 @@ features: [...card.querySelectorAll('[data-testid="highlights-item"]')].map((el)
       if (orderChangedByKey(baseline, current, keyFn)) {
         lines.push("Reihenfolge in " + sectionLabel + " geändert");
       }
+      const extra = renameAndCountLines(baseline, current, "anzeige");
+      lines.push(...extra.filter((l) => !l.startsWith("Anzahl") || !lines.some((x) => /^[+−] /.test(x))));
       return lines;
     }
     function diffTechLists(baseline, current) {
@@ -6393,6 +6529,8 @@ features: [...card.querySelectorAll('[data-testid="highlights-item"]')].map((el)
       if (orderChangedByKey(baseline, current, keyFn)) {
         lines.push("Reihenfolge in Tech-Daten geändert");
       }
+      const extra = renameAndCountLines(baseline, current, "begriff");
+      lines.push(...extra.filter((l) => !l.startsWith("Anzahl") || !lines.some((x) => /^[+−] /.test(x))));
       return lines;
     }
     function diffMergeLists(baseline, current) {
@@ -6427,6 +6565,8 @@ features: [...card.querySelectorAll('[data-testid="highlights-item"]')].map((el)
       if (orderChangedByKey(baseline, current, keyFn)) {
         lines.push("Reihenfolge in Merge-Gruppen geändert");
       }
+      const extra = renameAndCountLines(baseline, current, "basis");
+      lines.push(...extra.filter((l) => !l.startsWith("Anzahl") || !lines.some((x) => /^[+−] /.test(x))));
       return lines;
     }
     function diffListOrder(baseline, current) {
@@ -8461,35 +8601,6 @@ letter-spacing:.04em;text-transform:uppercase;color:#1a1d24;background:#f0c878;
         document.addEventListener("pointercancel", onPointerUp, true);
       });
     }
-    pageWindow.__mobiledeDragDiag = function(clientY) {
-      const c = typeof ausstattungContainer !== "undefined" ? ausstattungContainer : null;
-      if (!c) return { error: "Popup nicht offen" };
-      const sp = c.closest(".mc-popup__scroll");
-      const sr = sp ? sp.getBoundingClientRect() : null;
-      const maxTop = sp ? Math.max(0, sp.scrollHeight - sp.clientHeight) : 0;
-      const y = typeof clientY === "number" ? clientY : null;
-      const edge = 96;
-      const inTop = y !== null && sr && y < sr.top + edge;
-      const inBottom = y !== null && sr && y > sr.bottom - edge;
-      return {
-        version: SCRIPT_UI_VERSION,
-        manualAus: isPopupManualScope("ausstattung"),
-        manualFav: isPopupManualScope("ausstattungFavorites"),
-        scrollEl: sp ? sp.className : null,
-        scrollTop: sp ? sp.scrollTop : null,
-        scrollHeight: sp ? sp.scrollHeight : null,
-        clientHeight: sp ? sp.clientHeight : null,
-        maxTop,
-        scrollable: maxTop >= 1,
-        scrollViewportTop: sr ? sr.top : null,
-        scrollViewportBottom: sr ? sr.bottom : null,
-        pointerY: y,
-        inTopEdge: inTop,
-        inBottomEdge: inBottom,
-        hint: "Scroll wenn Maus-Y oberhalb/unterhalb des grauen Listenfensters (mc-popup__scroll) liegt",
-        listOrder: getAusListOrder()
-      };
-    };
     function getAusListOrder() {
       return mergeListOrder(aktuelleFeatureFlags.listOrder);
     }
@@ -8790,7 +8901,14 @@ letter-spacing:.04em;text-transform:uppercase;color:#1a1d24;background:#f0c878;
       });
     }
     function escListener(e) {
-      if (e.key === "Escape") tryCloseFromUser();
+      var _a;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const modals = overlay.querySelectorAll(".mc-modal-backdrop");
+      if (modals.length) {
+        (_a = modals[modals.length - 1].querySelector(".mc-modal-actions button")) == null ? void 0 : _a.click();
+        return;
+      }
+      tryCloseFromUser();
     }
     document.addEventListener("keydown", escListener);
     function removeOverlay() {
@@ -8806,11 +8924,6 @@ letter-spacing:.04em;text-transform:uppercase;color:#1a1d24;background:#f0c878;
       purgeListDragArtifacts();
       document.removeEventListener("keydown", escListener);
       document.body.style.overflow = prevBodyOverflow;
-      try {
-        delete pageWindow.__mobiledeDragDiag;
-      } catch (_e) {
-        pageWindow.__mobiledeDragDiag = void 0;
-      }
       try {
         delete window.__mobiledeShowToast;
       } catch (_e) {
@@ -8864,26 +8977,27 @@ letter-spacing:.04em;text-transform:uppercase;color:#1a1d24;background:#f0c878;
     function syncUndoBtn() {
       if (undoBtnRef) undoBtnRef.disabled = undoStack.length === 0;
     }
+    function restoreFlags(restored) {
+      restored.priceRating = mergePriceRating(restored.priceRating);
+      restored.listOrder = mergeListOrder(restored.listOrder);
+      restored.srpSort = mergeSrpSort(restored.srpSort);
+      restored.debug = aktuelleFeatureFlags.debug;
+      restored.priceRatingDebug = aktuelleFeatureFlags.priceRatingDebug;
+      restored.priceRatingPerfDebug = aktuelleFeatureFlags.priceRatingPerfDebug;
+      aktuelleFeatureFlags = restored;
+    }
     function performUndo() {
       const u = undoStack.pop();
       if (!u) return;
       if (u.kind === "all") {
+        restoreFlags(u.flags);
         aktuelleAusstattungsKonfig = u.aus;
         aktuelleTechKonfigurationen = u.tech;
         aktuelleMergeGruppen = u.merge;
       } else if (u.kind === "ausstattung") aktuelleAusstattungsKonfig = u.data;
       else if (u.kind === "tech") aktuelleTechKonfigurationen = u.data;
       else if (u.kind === "merge") aktuelleMergeGruppen = u.data;
-      else if (u.kind === "flags") {
-        const restored = u.data;
-        restored.priceRating = mergePriceRating(restored.priceRating);
-        restored.listOrder = mergeListOrder(restored.listOrder);
-        restored.srpSort = mergeSrpSort(restored.srpSort);
-        restored.debug = aktuelleFeatureFlags.debug;
-        restored.priceRatingDebug = aktuelleFeatureFlags.priceRatingDebug;
-        restored.priceRatingPerfDebug = aktuelleFeatureFlags.priceRatingPerfDebug;
-        aktuelleFeatureFlags = restored;
-      }
+      else if (u.kind === "flags") restoreFlags(u.data);
       markDirty();
       renderAusstattung();
       renderTechData();
@@ -10878,12 +10992,16 @@ letter-spacing:.04em;text-transform:uppercase;color:#1a1d24;background:#f0c878;
         return;
       }
       const sum = summarizeConfigImport(text, SCHEMA_VERSION);
+      if (!sum.ok) {
+        showToast(sum.message, "error");
+        return;
+      }
       const ok = await confirmAsync("Import ersetzt die Konfiguration im Popup durch: " + sum.message + ".\n\nVorher wird automatisch ein Backup angelegt; übernommen wird erst mit Speichern. Fortfahren?");
       if (!ok) return;
       try {
         const obj = JSON.parse(text);
         const ts = Date.now();
-        pushUndo({ kind: "all", aus: snapshotAus(), tech: snapshotTech(), merge: snapshotMerge() });
+        pushUndo({ kind: "all", aus: snapshotAus(), tech: snapshotTech(), merge: snapshotMerge(), flags: snapshotFlags() });
         speichereConfig(STORAGE_KEYS.backupPrefix + ts + "_config", aktuelleAusstattungsKonfig);
         speichereConfig(STORAGE_KEYS.backupPrefix + ts + "_techconfig", aktuelleTechKonfigurationen);
         speichereConfig(STORAGE_KEYS.backupPrefix + ts + "_mergeGruppen", aktuelleMergeGruppen);
@@ -12262,6 +12380,7 @@ letter-spacing:.04em;text-transform:uppercase;color:#1a1d24;background:#f0c878;
       speichereConfig(STORAGE_KEYS.mergeGroups, aktuelleMergeGruppen);
       speichereConfig(STORAGE_KEYS.featureFlags, aktuelleFeatureFlags);
       speichereConfig(STORAGE_KEYS.version, SCHEMA_VERSION);
+      const srpSortBefore = JSON.stringify(mergeSrpSort(runtimeState.featureFlags.srpSort));
       runtimeState.suchKonfigurationen = JSON.parse(JSON.stringify(aktuelleAusstattungsKonfig));
       runtimeState.techDataKonfigurationen = JSON.parse(JSON.stringify(aktuelleTechKonfigurationen));
       runtimeState.mergeGruppenConfig = JSON.parse(JSON.stringify(aktuelleMergeGruppen));
@@ -12276,10 +12395,14 @@ letter-spacing:.04em;text-transform:uppercase;color:#1a1d24;background:#f0c878;
       saveBtn.disabled = true;
       saveBtn.textContent = "✔ Gespeichert";
       showToast("Konfiguration gespeichert — Popup bleibt offen.", "success");
-      if (isSearchResultsPage()) resetSrpSortOverrideAndApply();
+      if (isSearchResultsPage() && JSON.stringify(mergeSrpSort(runtimeState.featureFlags.srpSort)) !== srpSortBefore) {
+        resetSrpSortOverrideAndApply();
+      }
       clearResults();
       clearPriceRatingUi();
       invalidateAndRefreshVehicleResults();
+      preisBewertungAktualisieren({ force: true });
+      scheduleSrpPageRefresh({ force: true, fullScan: true });
       renderAusstattung();
       renderTechData();
       renderMergeConfig();

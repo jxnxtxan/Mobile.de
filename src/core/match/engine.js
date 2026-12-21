@@ -63,6 +63,16 @@ export function matchInTokens(tokens, parts, maxGap, compound) {
     return best;
 }
 
+const NEGATIONS = new Set(['ohne', 'kein', 'keine', 'keinen']);
+const NEGATION_FILLER = /^(elektr|elek|elektrisch[a-z]*|automatisch[a-z]*)\.?$/;
+
+/** „ohne Anhängerkupplung“, „keine elektr. Heckklappe“: der Treffer ist verneint. */
+export function isNegatedMatch(tokens, window) {
+    const prev = tokens[window.startIdx - 1];
+    if (NEGATIONS.has(prev)) return true;
+    return NEGATIONS.has(tokens[window.startIdx - 2]) && NEGATION_FILLER.test(prev || '');
+}
+
 export function isForbiddenInWindow(tokens, window, verboten) {
     if (!verboten || verboten.length === 0) return false;
     const slice = tokens.slice(window.startIdx, window.endIdx + 1).join(' ');

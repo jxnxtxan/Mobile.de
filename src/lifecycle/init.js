@@ -9,6 +9,7 @@ import {
     invalidateVipRatingCacheForReload,
     resetVipRatingUiOnNavigation,
     disconnectSrpPriceRatingObserver,
+    prunePriceStorage,
 } from '../features/price-rating/index.js';
 import {
     initSrpSortBehavior,
@@ -70,6 +71,7 @@ function onStorageCohortUpdate(e) {
 }
 
 export function initApp() {
+    prunePriceStorage();
     if (isVehicleDetailPage()) invalidateVipRatingCacheForReload();
     window.addEventListener('popstate', onUrlChange);
     window.addEventListener('hashchange', onUrlChange);

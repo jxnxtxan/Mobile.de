@@ -10,7 +10,6 @@ import {
     DEBUG_SCOPE_DEFINITIONS,
     DEFAULT_PREIS_GEWICHT_BY_ANZEIGE,
     } from '../config/constants.js';
-import { getUnsafeWindow } from '../platform/page-window.js';
 import { cleanText } from '../core/text/normalize.js';
 import { runtimeState } from '../config/runtime-state.js';
 import { speichereConfig } from '../config/persistence.js';
@@ -60,8 +59,10 @@ import {
     mergePriceDataStoreImport,
     notifyCohortCacheUpdated,
     clearPriceRatingUi,
+    preisBewertungAktualisieren,
     getPreisGewichtForConfig,
 } from '../features/price-rating/index.js';
+import { scheduleSrpPageRefresh } from '../lifecycle/srp-refresh.js';
 import {
     resetSrpSortOverrideAndApply,
     isSearchResultsPage,
@@ -142,7 +143,6 @@ export function oeffneKonfigPopup() {
     /** Hilfe-Panel je Tab (Ausstattung, Tech, Merge, Import/Export, Config) — vermeidet Zustandsverlust beim Tab-Wechsel. */
     const helpExpandedByTab = { aus: false, tech: false, merge: false, ie: false, config: false };
     const SCRIPT_UI_VERSION = __USERSCRIPT_VERSION__;
-    const pageWindow = getUnsafeWindow();
     let ausSort = { key: 'config', dir: 'asc' };
     let techSort = { key: 'config', dir: 'asc' };
     let mergeSort = { key: 'config', dir: 'asc' };
@@ -171,25 +171,42 @@ export function oeffneKonfigPopup() {
         recomputeDirty();
     }
 
-    function normStrList(arr) {
-        return [...(arr || [])].map(s => cleanText(s)).filter(Boolean).sort();
-    }
-
+    /** Reihenfolge und Groß-/Kleinschreibung zählen mit: beides wird gespeichert. */
     function arrayChangeSummary(before, after) {
-        const b = normStrList(before);
-        const a = normStrList(after);
+        const list = arr => [...(arr || [])].map(s => String(s).trim()).filter(Boolean);
+        const b = list(before);
+        const a = list(after);
         if (JSON.stringify(b) === JSON.stringify(a)) return null;
-        const bSet = new Set(b);
-        const aSet = new Set(a);
-        let added = 0;
-        let removed = 0;
-        a.forEach(x => { if (!bSet.has(x)) added++; });
-        b.forEach(x => { if (!aSet.has(x)) removed++; });
-        if (added === 0 && removed === 0) return 'geändert';
+        const bSet = new Set(b.map(cleanText));
+        const aSet = new Set(a.map(cleanText));
+        const added = [...aSet].filter(x => !bSet.has(x)).length;
+        const removed = [...bSet].filter(x => !aSet.has(x)).length;
+        if (added === 0 && removed === 0) {
+            return [...b].sort().join('\0') === [...a].sort().join('\0') ? 'Reihenfolge' : 'geändert';
+        }
         const parts = [];
         if (added > 0) parts.push('+' + added);
         if (removed > 0) parts.push('−' + removed);
         return parts.join(' / ');
+    }
+
+    /** Umbenennung nur in der Schreibweise, sowie weggefallene Doppeleinträge. */
+    function renameAndCountLines(baseline, current, field) {
+        const lines = [];
+        const names = list => list.map(i => String(i[field] || '').trim());
+        const before = names(baseline);
+        const after = names(current);
+        // Nur Namen, die es vorher so nicht gab: fast gleiche Doppeleinträge
+        // sollen nicht schon beim Öffnen als Änderung gelten.
+        const gone = before.filter(n => !after.includes(n));
+        after.filter(n => n && !before.includes(n)).forEach(n => {
+            const old = gone.find(o => cleanText(o) === cleanText(n));
+            if (old) lines.push('✎ ' + old + ' → ' + n);
+        });
+        if (baseline.length !== current.length) {
+            lines.push('Anzahl Einträge: ' + baseline.length + ' → ' + current.length);
+        }
+        return lines;
     }
 
     function orderChangedByKey(baseline, current, keyFn) {
@@ -259,6 +276,9 @@ export function oeffneKonfigPopup() {
         if (orderChangedByKey(baseline, current, keyFn)) {
             lines.push('Reihenfolge in ' + sectionLabel + ' geändert');
         }
+        const extra = renameAndCountLines(baseline, current, 'anzeige');
+        // „Anzahl“ nur melden, wenn Neu/Entfernt den Unterschied nicht schon erklärt.
+        lines.push(...extra.filter(l => !l.startsWith('Anzahl') || !lines.some(x => /^[+−] /.test(x))));
         return lines;
     }
 
@@ -293,6 +313,9 @@ export function oeffneKonfigPopup() {
         if (orderChangedByKey(baseline, current, keyFn)) {
             lines.push('Reihenfolge in Tech-Daten geändert');
         }
+        const extra = renameAndCountLines(baseline, current, 'begriff');
+        // „Anzahl“ nur melden, wenn Neu/Entfernt den Unterschied nicht schon erklärt.
+        lines.push(...extra.filter(l => !l.startsWith('Anzahl') || !lines.some(x => /^[+−] /.test(x))));
         return lines;
     }
 
@@ -329,6 +352,9 @@ export function oeffneKonfigPopup() {
         if (orderChangedByKey(baseline, current, keyFn)) {
             lines.push('Reihenfolge in Merge-Gruppen geändert');
         }
+        const extra = renameAndCountLines(baseline, current, 'basis');
+        // „Anzahl“ nur melden, wenn Neu/Entfernt den Unterschied nicht schon erklärt.
+        lines.push(...extra.filter(l => !l.startsWith('Anzahl') || !lines.some(x => /^[+−] /.test(x))));
         return lines;
     }
 
@@ -2518,37 +2544,6 @@ letter-spacing:.04em;text-transform:uppercase;color:#1a1d24;background:#f0c878;
         });
     }
 
-    /** Diagnose DnD-Scroll — in Chrome-F12 nach Tampermonkey-Update (unsafeWindow). */
-    pageWindow.__mobiledeDragDiag = function(clientY) {
-        const c = typeof ausstattungContainer !== 'undefined' ? ausstattungContainer : null;
-        if (!c) return { error: 'Popup nicht offen' };
-        const sp = c.closest('.mc-popup__scroll');
-        const sr = sp ? sp.getBoundingClientRect() : null;
-        const maxTop = sp ? Math.max(0, sp.scrollHeight - sp.clientHeight) : 0;
-        const y = typeof clientY === 'number' ? clientY : null;
-        const edge = 96;
-        const inTop = y !== null && sr && y < sr.top + edge;
-        const inBottom = y !== null && sr && y > sr.bottom - edge;
-        return {
-            version: SCRIPT_UI_VERSION,
-            manualAus: isPopupManualScope('ausstattung'),
-            manualFav: isPopupManualScope('ausstattungFavorites'),
-            scrollEl: sp ? sp.className : null,
-            scrollTop: sp ? sp.scrollTop : null,
-            scrollHeight: sp ? sp.scrollHeight : null,
-            clientHeight: sp ? sp.clientHeight : null,
-            maxTop,
-            scrollable: maxTop >= 1,
-            scrollViewportTop: sr ? sr.top : null,
-            scrollViewportBottom: sr ? sr.bottom : null,
-            pointerY: y,
-            inTopEdge: inTop,
-            inBottomEdge: inBottom,
-            hint: 'Scroll wenn Maus-Y oberhalb/unterhalb des grauen Listenfensters (mc-popup__scroll) liegt',
-            listOrder: getAusListOrder()
-        };
-    };
-
     function getAusListOrder() {
         return mergeListOrder(aktuelleFeatureFlags.listOrder);
     }
@@ -2852,7 +2847,14 @@ letter-spacing:.04em;text-transform:uppercase;color:#1a1d24;background:#f0c878;
     }
 
     function escListener(e) {
-        if (e.key === 'Escape') tryCloseFromUser();
+        if (e.key !== 'Escape' || e.defaultPrevented) return;
+        const modals = overlay.querySelectorAll('.mc-modal-backdrop');
+        if (modals.length) {
+            // Offene Rückfrage: Escape bricht nur sie ab (erster Knopf = „Abbrechen“).
+            modals[modals.length - 1].querySelector('.mc-modal-actions button')?.click();
+            return;
+        }
+        tryCloseFromUser();
     }
     document.addEventListener('keydown', escListener);
 
@@ -2866,7 +2868,6 @@ letter-spacing:.04em;text-transform:uppercase;color:#1a1d24;background:#f0c878;
         purgeListDragArtifacts();
         document.removeEventListener('keydown', escListener);
         document.body.style.overflow = prevBodyOverflow;
-        try { delete pageWindow.__mobiledeDragDiag; } catch (_e) { pageWindow.__mobiledeDragDiag = undefined; }
         try { delete window.__mobiledeShowToast; } catch (_e) { window.__mobiledeShowToast = undefined; }
         overlay.remove();
     }
@@ -2914,26 +2915,28 @@ letter-spacing:.04em;text-transform:uppercase;color:#1a1d24;background:#f0c878;
         if (undoBtnRef) undoBtnRef.disabled = undoStack.length === 0;
     }
 
+    function restoreFlags(restored) {
+        restored.priceRating = mergePriceRating(restored.priceRating);
+        restored.listOrder = mergeListOrder(restored.listOrder);
+        restored.srpSort = mergeSrpSort(restored.srpSort);
+        restored.debug = aktuelleFeatureFlags.debug;
+        restored.priceRatingDebug = aktuelleFeatureFlags.priceRatingDebug;
+        restored.priceRatingPerfDebug = aktuelleFeatureFlags.priceRatingPerfDebug;
+        aktuelleFeatureFlags = restored;
+    }
+
     function performUndo() {
         const u = undoStack.pop();
         if (!u) return;
         if (u.kind === 'all') {
+            restoreFlags(u.flags);
             aktuelleAusstattungsKonfig = u.aus;
             aktuelleTechKonfigurationen = u.tech;
             aktuelleMergeGruppen = u.merge;
         } else if (u.kind === 'ausstattung') aktuelleAusstattungsKonfig = u.data;
         else if (u.kind === 'tech') aktuelleTechKonfigurationen = u.data;
         else if (u.kind === 'merge') aktuelleMergeGruppen = u.data;
-        else if (u.kind === 'flags') {
-            const restored = u.data;
-            restored.priceRating = mergePriceRating(restored.priceRating);
-            restored.listOrder = mergeListOrder(restored.listOrder);
-            restored.srpSort = mergeSrpSort(restored.srpSort);
-            restored.debug = aktuelleFeatureFlags.debug;
-            restored.priceRatingDebug = aktuelleFeatureFlags.priceRatingDebug;
-            restored.priceRatingPerfDebug = aktuelleFeatureFlags.priceRatingPerfDebug;
-            aktuelleFeatureFlags = restored;
-        }
+        else if (u.kind === 'flags') restoreFlags(u.data);
         markDirty();
         renderAusstattung();
         renderTechData();
@@ -5049,13 +5052,17 @@ letter-spacing:.04em;text-transform:uppercase;color:#1a1d24;background:#f0c878;
             return;
         }
         const sum = summarizeConfigImport(text, SCHEMA_VERSION);
+        if (!sum.ok) {
+            showToast(sum.message, 'error');
+            return;
+        }
         const ok = await confirmAsync('Import ersetzt die Konfiguration im Popup durch: ' + sum.message
             + '.\n\nVorher wird automatisch ein Backup angelegt; übernommen wird erst mit Speichern. Fortfahren?');
         if (!ok) return;
         try {
             const obj = JSON.parse(text);
             const ts = Date.now();
-            pushUndo({ kind: 'all', aus: snapshotAus(), tech: snapshotTech(), merge: snapshotMerge() });
+            pushUndo({ kind: 'all', aus: snapshotAus(), tech: snapshotTech(), merge: snapshotMerge(), flags: snapshotFlags() });
             speichereConfig(STORAGE_KEYS.backupPrefix + ts + '_config', aktuelleAusstattungsKonfig);
             speichereConfig(STORAGE_KEYS.backupPrefix + ts + '_techconfig', aktuelleTechKonfigurationen);
             speichereConfig(STORAGE_KEYS.backupPrefix + ts + '_mergeGruppen', aktuelleMergeGruppen);
@@ -6511,6 +6518,7 @@ letter-spacing:.04em;text-transform:uppercase;color:#1a1d24;background:#f0c878;
 
         // Kopien statt Referenzen: sonst wirkten spätere, noch ungespeicherte
         // Popup-Änderungen sofort live (und „Abbrechen“ nähme sie nicht zurück).
+        const srpSortBefore = JSON.stringify(mergeSrpSort(runtimeState.featureFlags.srpSort));
         runtimeState.suchKonfigurationen = JSON.parse(JSON.stringify(aktuelleAusstattungsKonfig));
         runtimeState.techDataKonfigurationen = JSON.parse(JSON.stringify(aktuelleTechKonfigurationen));
         runtimeState.mergeGruppenConfig = JSON.parse(JSON.stringify(aktuelleMergeGruppen));
@@ -6527,10 +6535,16 @@ letter-spacing:.04em;text-transform:uppercase;color:#1a1d24;background:#f0c878;
         saveBtn.disabled = true;
         saveBtn.textContent = '✔ Gespeichert';
         showToast('Konfiguration gespeichert — Popup bleibt offen.', 'success');
-        if (isSearchResultsPage()) resetSrpSortOverrideAndApply();
+        if (isSearchResultsPage()
+            && JSON.stringify(mergeSrpSort(runtimeState.featureFlags.srpSort)) !== srpSortBefore) {
+            resetSrpSortOverrideAndApply();
+        }
         clearResults();
         clearPriceRatingUi();
         invalidateAndRefreshVehicleResults();
+        // Das Entfernen eigener Knoten löst keinen Observer-Lauf aus: selbst neu anstoßen.
+        preisBewertungAktualisieren({ force: true });
+        scheduleSrpPageRefresh({ force: true, fullScan: true });
         renderAusstattung();
         renderTechData();
         renderMergeConfig();

@@ -9,6 +9,8 @@ export function cleanText(text) {
     if (!text) return '';
     return String(text)
         .normalize('NFC')
+        // Markennamen mit Binnenmajuskel dürfen nicht getrennt werden.
+        .replace(/(Ad)Blue|(Car)Play|(Iso)Fix/g, m => m.charAt(0) + m.slice(1).toLowerCase())
         .replace(/([a-zäöüß])([A-ZÄÖÜ])/g, '$1 $2')
         .replace(/ä/g, 'ae').replace(/Ä/g, 'Ae')
         .replace(/ö/g, 'oe').replace(/Ö/g, 'Oe')

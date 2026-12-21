@@ -156,6 +156,25 @@ export function dedupeAmbiguousBegriffeAcrossConfigs(userConfig) {
     return merged;
 }
 
+/**
+ * Schema 14: Diese Spiegel-Begriffe nannten keinen Spiegel und trafen auch
+ * „Sitze heizbar beide“ oder „Elektr. verstellbare Sitze“.
+ */
+export function removeSpiegellessMirrorBegriffe(userConfig, storedVersion) {
+    if (!Array.isArray(userConfig)) return userConfig;
+    if (typeof storedVersion === 'number' && storedVersion >= 14) return userConfig;
+    const obsolete = {
+        'außenspiegel beheizbar': ['verstell und heizbar', 'heizbar beide', 'elektr verstell heizbar', 'verstell heizbar beide'],
+        'außenspiegel elektr. verstellbar': ['elektr verstell']
+    };
+    return userConfig.map(item => {
+        const drop = obsolete[(item.anzeige || '').trim().toLowerCase()];
+        if (!drop || !Array.isArray(item.begriffe)) return item;
+        const begriffe = item.begriffe.filter(b => !drop.includes(String(b).toLowerCase().trim()));
+        return begriffe.length === item.begriffe.length ? item : { ...item, begriffe };
+    });
+}
+
 export function migrateAusstattungFavorit(userConfig) {
     if (!Array.isArray(userConfig)) return userConfig;
     let updated = false;
@@ -261,6 +280,7 @@ export function migrateIfNeeded() {
         next = migrateAusstattungFavorit(next);
         next = migrateAusstattungPreisGewicht(next);
         next = dedupeAmbiguousBegriffeAcrossConfigs(next);
+        next = removeSpiegellessMirrorBegriffe(next, stored);
         speichereConfig(STORAGE_KEYS.config, next);
     }
 

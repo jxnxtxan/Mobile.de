@@ -1,4 +1,5 @@
 import { cleanText, tokenize } from '../text/normalize.js';
+import { getMaxWordGap, isNegatedMatch, matchInTokens } from '../match/engine.js';
 import { classifyDescription } from '../dom/sources.js';
 import { getDescriptionEl, getFeatureItems } from '../dom/selectors.js';
 import { getFavoriteAnzeigeKeys } from '../../config/list-helpers.js';
@@ -93,6 +94,17 @@ export function tokenJaccard(textA, textB) {
     return inter / (A.size + B.size - inter);
 }
 
+/**
+ * Steht der Kandidat (alle seine Wörter) im Rohlabel? Nur diese Richtung: „Tempomat“
+ * darf nicht als „Abstandstempomat“ gelten, nur weil es darin steckt.
+ */
+function labelContains(rawLabel, candidate, compound) {
+    const tokens = tokenize(rawLabel);
+    const parts = tokenize(candidate);
+    const window = matchInTokens(tokens, parts, getMaxWordGap(parts.length), compound);
+    return !!window && !isNegatedMatch(tokens, window);
+}
+
 export function stringsMatchForHighlight(rawLabel, hit) {
     const r = cleanText(rawLabel);
     if (!r) return false;
@@ -101,7 +113,7 @@ export function stringsMatchForHighlight(rawLabel, hit) {
         const c = cleanText(raw);
         if (!c) continue;
         if (r === c) return true;
-        if (r.length >= 4 && c.length >= 4 && (r.includes(c) || c.includes(r))) return true;
+        if (raw !== hit.snippet && labelContains(rawLabel, raw)) return true;
         if (tokenJaccard(rawLabel, raw) >= 0.6) return true;
     }
     return false;
@@ -112,15 +124,15 @@ export function stringsMatchForHighlight(rawLabel, hit) {
  * 3 = identisch, 2 = Kandidat steckt im Rohlabel (je länger, desto spezifischer),
  * 1 = sonstiger unscharfer Treffer, 0 = kein Treffer.
  */
-function rawLabelMatchQuality(r, rawLabel, candidate) {
+function rawLabelMatchQuality(r, rawLabel, candidate, compound) {
     const c = cleanText(candidate || '');
     if (!c) return { quality: 0, len: 0 };
     if (c === r) return { quality: 3, len: c.length };
-    if (!stringsMatchForHighlight(rawLabel, { anzeige: candidate, begriff: candidate })) {
-        return { quality: 0, len: 0 };
+    if (labelContains(rawLabel, candidate, compound)) return { quality: 2, len: c.length };
+    if (!/\b(ohne|kein|keine|keinen)\b/.test(r) && tokenJaccard(rawLabel, candidate) >= 0.6) {
+        return { quality: 1, len: 0 };
     }
-    if (r.includes(c)) return { quality: 2, len: c.length };
-    return { quality: 1, len: 0 };
+    return { quality: 0, len: 0 };
 }
 
 /**
@@ -136,9 +148,10 @@ export function findConfigEntryForRawLabel(rawLabel) {
     let bestLen = -1;
     for (const cfg of runtimeState.suchKonfigurationen) {
         if (!cfg) continue;
+        if ((cfg.verboten || []).some(v => cleanText(v) && r.includes(cleanText(v)))) continue;
         const candidates = [cfg.anzeige].concat(Array.isArray(cfg.begriffe) ? cfg.begriffe : []);
         for (const cand of candidates) {
-            const { quality, len } = rawLabelMatchQuality(r, rawLabel, cand);
+            const { quality, len } = rawLabelMatchQuality(r, rawLabel, cand, cfg.compound === true);
             if (quality === 0) continue;
             if (quality > bestQuality || (quality === bestQuality && len > bestLen)) {
                 best = cfg;

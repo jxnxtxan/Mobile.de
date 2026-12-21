@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 /** Eingebettete Seiten-UI (Ergebnisse, Button, Badges) – unter Konfig-Popup. */
 export const PAGE_UI_Z_INDEX = 2147483000;

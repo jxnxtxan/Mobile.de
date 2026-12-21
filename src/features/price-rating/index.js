@@ -1257,14 +1257,37 @@ export function notifyCohortCacheUpdated() {
     } catch (e) { /* noop */ }
 }
 
+const COHORT_GENERATION_KEY = PRICE_COHORT_CACHE_PREFIX + '_generation';
+
+function cohortContentSignature(items) {
+    return (items || [])
+        .map(it => it ? it.id + ':' + it.priceGross + ':' + (it.equipment ? it.equipment.score : '') : '')
+        .sort()
+        .join(',');
+}
+
+export function readCohortGeneration() {
+    try {
+        return localStorage.getItem(COHORT_GENERATION_KEY) || '0';
+    } catch (e) {
+        return '0';
+    }
+}
+
 export function writeCohortCache(key, items) {
     try {
+        // Gemeldet wird nur, was sich im Gespeicherten ändert. Ein Vergleich mit
+        // `items` schlüge dauerhaft an, falls der Speicher Einträge verwirft.
+        const before = cohortContentSignature(readCohortCache(key));
         writePriceDataStoreCohort(key, items, Date.now());
         localStorage.setItem(cohortCacheStorageKey(key), JSON.stringify({
             ts: Date.now(),
             items
         }));
-        notifyCohortCacheUpdated();
+        if (cohortContentSignature(readCohortCache(key)) !== before) {
+            localStorage.setItem(COHORT_GENERATION_KEY, String(Date.now()) + Math.random().toString(36).slice(2, 6));
+            notifyCohortCacheUpdated();
+        }
     } catch (e) { /* noop */ }
 }
 
@@ -1306,6 +1329,45 @@ export function findCohortItemsFromStoreByProfile(profile, prCfg) {
     return [...byId.values()];
 }
 
+/** Löscht abgelaufene Einträge je Inserat/Kohorte; sonst wächst localStorage unbegrenzt. */
+export function prunePriceStorage(storage, nowTs) {
+    const now = nowTs || Date.now();
+    const rules = [
+        [PRICE_RATING_UI_CACHE_PREFIX, PRICE_RATING_UI_CACHE_TTL_MS],
+        [PRICE_VIP_EQUIP_CACHE_PREFIX, PRICE_COHORT_CACHE_TTL_MS],
+        [PRICE_COHORT_CACHE_PREFIX, PRICE_COHORT_CACHE_TTL_MS]
+    ];
+    let removed = 0;
+    try {
+        const target = storage || localStorage;
+        const keys = [];
+        for (let i = 0; i < target.length; i++) keys.push(target.key(i));
+        keys.forEach(key => {
+            const rule = rules.find(([prefix]) => String(key).startsWith(prefix));
+            if (!rule || key === PRICE_COHORT_CACHE_PREFIX + '_updated' || key === COHORT_GENERATION_KEY) return;
+            let ts = 0;
+            try {
+                ts = JSON.parse(target.getItem(key)).ts || 0;
+            } catch (e) { /* unlesbar: entfernen */ }
+            if (now - ts <= rule[1]) return;
+            target.removeItem(key);
+            removed++;
+        });
+    } catch (e) { /* noop */ }
+    return removed;
+}
+
+/** Nur zum Lesen: der Speicher wird pro Vergleichsfahrzeug abgefragt. */
+let priceStoreReadMemo = { raw: null, store: null };
+
+function readPriceDataStoreReadonly() {
+    const raw = localStorage.getItem(PRICE_DATA_STORE_KEY);
+    if (!priceStoreReadMemo.store || priceStoreReadMemo.raw !== raw) {
+        priceStoreReadMemo = { raw, store: readPriceDataStore() };
+    }
+    return priceStoreReadMemo.store;
+}
+
 export function vipEquipCacheStorageKey(adId) {
     return PRICE_VIP_EQUIP_CACHE_PREFIX + String(adId || '');
 }
@@ -1313,7 +1375,7 @@ export function vipEquipCacheStorageKey(adId) {
 export function readVipEquipCache(adId) {
     if (!adId) return null;
     try {
-        const store = readPriceDataStore();
+        const store = readPriceDataStoreReadonly();
         const ad = store.adsById[String(adId)];
         if (ad && ad.equipmentFromVipCache && ad.equipment && typeof ad.equipment.score === 'number') {
             return ad.equipment;
@@ -1543,6 +1605,7 @@ export function cohortItemsForSearchProfile(items, searchProfile, prCfg) {
 export function syncCohortCacheFromSearchPage() {
     if (!isSearchResultsPage()) return;
     const items = cohortItemsFromSearchPage(null);
+    const generationBefore = readCohortGeneration();
     if (items.length < 3) {
         priceRatingDebugLog('SRP-Cache-Sync übersprungen: zu wenige SRP-Treffer', { count: items.length });
         return;
@@ -1612,7 +1675,13 @@ export function syncCohortCacheFromSearchPage() {
         priceRatingDebugLog('SRP-Cache-Sync übersprungen: modellgenaue Kohorten zu klein', { groups: byKey.size });
         return;
     }
-    notifyCohortCacheUpdated();
+    // Neue Vergleichsdaten: auch bereits bewertete (oder ergebnislose) Karten neu rechnen.
+    if (readCohortGeneration() !== generationBefore) {
+        document.querySelectorAll('[data-mobilede-price-rated]').forEach(el => {
+            if (el.dataset.mobiledePriceRated !== 'pending') delete el.dataset.mobiledePriceRated;
+        });
+        scanSrpPriceBadges();
+    }
     const top = [...byKey.entries()]
         .sort((a, b) => b[1].length - a[1].length)
         .slice(0, 6)
@@ -1968,7 +2037,7 @@ export function mobileMarketPriceFromRating(priceRating) {
 }
 
 export function clampAdjust(base, delta, maxPct) {
-    const cap = base * (maxPct || 0.12);
+    const cap = base * (maxPct || PRICE_RATING_DEFAULT.maxAdjustPct);
     if (delta > cap) return cap;
     if (delta < -cap) return -cap;
     return delta;
@@ -1991,7 +2060,7 @@ export const MIN_KNOWN_EQUIPMENT_COMPARABLES = 3;
  * dort nur die halbe Kappung, sonst würde doppelt gezählt.
  */
 export function equipmentAdjustCapPct(maxAdjustPct, baseSource) {
-    const cap = typeof maxAdjustPct === 'number' ? maxAdjustPct : 0.12;
+    const cap = typeof maxAdjustPct === 'number' ? maxAdjustPct : PRICE_RATING_DEFAULT.maxAdjustPct;
     return baseSource === 'mobile' ? cap / 2 : cap;
 }
 
@@ -2169,6 +2238,10 @@ export function enrichRatingWithCohortMeta(rating, cohortRes) {
     return rating;
 }
 
+function formatOneDecimal(n) {
+    return n.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
 export function formatCohortCountText(rating, opts) {
     const forModal = opts && opts.forModal;
     let txt = forModal
@@ -2200,12 +2273,25 @@ export function formatCohortCountText(rating, opts) {
     return txt;
 }
 
+/** Ändern sich Einstellungen oder Vergleichsdaten, gilt ein Cache-Eintrag nicht mehr. */
+export function ratingCacheSignature() {
+    const text = JSON.stringify([
+        getPriceRating(runtimeState.featureFlags),
+        runtimeState.suchKonfigurationen,
+        runtimeState.mergeGruppenConfig
+    ]);
+    let hash = 5381;
+    for (let i = 0; i < text.length; i++) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+    return hash.toString(36) + '|' + readCohortGeneration();
+}
+
 export function readRatingCache(adId) {
     try {
         const raw = sessionStorage.getItem(PRICE_RATING_CACHE_PREFIX + adId);
         if (!raw) return null;
         const parsed = JSON.parse(raw);
         if (!parsed || Date.now() - parsed.ts > PRICE_COHORT_CACHE_TTL_MS) return null;
+        if (parsed.sig !== ratingCacheSignature()) return null;
         return parsed.rating;
     } catch (e) {
         return null;
@@ -2219,6 +2305,7 @@ export function readRatingUiCache(adId) {
         if (!raw) return null;
         const parsed = JSON.parse(raw);
         if (!parsed || Date.now() - (parsed.ts || 0) > PRICE_RATING_UI_CACHE_TTL_MS) return null;
+        if (parsed.sig !== ratingCacheSignature()) return null;
         return parsed.rating || null;
     } catch (e) {
         return null;
@@ -2227,12 +2314,15 @@ export function readRatingUiCache(adId) {
 
 export function writeRatingCache(adId, rating) {
     try {
+        const sig = ratingCacheSignature();
         sessionStorage.setItem(PRICE_RATING_CACHE_PREFIX + adId, JSON.stringify({
             ts: Date.now(),
+            sig,
             rating
         }));
         localStorage.setItem(PRICE_RATING_UI_CACHE_PREFIX + adId, JSON.stringify({
             ts: Date.now(),
+            sig,
             rating
         }));
     } catch (e) { /* noop */ }
@@ -2502,16 +2592,16 @@ export function openPriceRatingModal(rating, profile) {
     p1.textContent = rating.label + ' — Angebot ' + rating.price.toLocaleString('de-DE') + ' € vs. erwartet ~'
         + rating.adjustedExpected.toLocaleString('de-DE') + ' € (' +
         (rating.devEuro >= 0 ? '+' : '') + rating.devEuro.toLocaleString('de-DE') + ' €, ' +
-        (rating.devPct * 100).toFixed(1) + ' %).';
+        formatOneDecimal(rating.devPct * 100) + ' %).';
     box.appendChild(p1);
     const p2 = document.createElement('p');
     p2.textContent = formatCohortCountText(rating, { forModal: true }) + '. Basispreis Median: ' + rating.basePrice.toLocaleString('de-DE')
-        + ' €. Ausstattung: dein Score ' + rating.ownScore.toFixed(1) + ' vs. Median '
-        + (rating.medianEquip || 0).toFixed(1)
+        + ' €. Ausstattung: dein Score ' + formatOneDecimal(rating.ownScore) + ' vs. Median '
+        + formatOneDecimal(rating.medianEquip || 0)
         + (rating.equipBasis === 'known'
             ? ' (aus ' + rating.equipKnownCount + ' Fahrzeugen mit Detaildaten)'
             : ' (unbekannte Ausstattung = 0)')
-        + ' (Δ ' + rating.equipDelta.toFixed(1)
+        + ' (Δ ' + formatOneDecimal(rating.equipDelta)
         + (typeof rating.euroProPunkt === 'number'
             ? ' × ' + rating.euroProPunkt.toLocaleString('de-DE') + ' €/Punkt'
                 + (rating.aufschlagModus === 'euro' ? '' : ' (' + formatPunktProzent(getPriceRating(runtimeState.featureFlags).punktZuProzent) + ' vom Basispreis)')
@@ -2533,7 +2623,7 @@ export function openPriceRatingModal(rating, profile) {
         const ul = document.createElement('ul');
         rating.breakdown.forEach(b => {
             const li = document.createElement('li');
-            li.textContent = b.label + ' (' + b.weight + ' Pkt., ' + b.source + ')';
+            li.textContent = b.label + ' (' + b.weight.toLocaleString('de-DE') + ' Pkt., ' + b.source + ')';
             ul.appendChild(li);
         });
         box.appendChild(ul);
@@ -2688,11 +2778,20 @@ export function computeAndCacheRatingForProfileAsync(profile) {
     return p;
 }
 
+function equipmentSignature(equipment) {
+    if (!equipment || typeof equipment.score !== 'number') return '';
+    return equipment.score + '|' + (equipment.breakdown || [])
+        .map(b => JSON.stringify(b))
+        .sort()
+        .join(',');
+}
+
 export function syncVipEquipmentCache(profile) {
     if (!profile || !profile.id || !isVehicleDetailPage()) return;
     persistVipCohortAnchor(profile, getPriceRating(runtimeState.featureFlags));
     const equipment = equipmentFingerprintFromProfile(profile);
     if (equipment && typeof equipment.score === 'number') {
+        const changed = equipmentSignature(readVipEquipCache(profile.id)) !== equipmentSignature(equipment);
         writeVipEquipCache(profile.id, equipment);
         priceRatingDebugLog('VIP-Ausstattung gecacht', {
             adId: profile.id,
@@ -2700,9 +2799,9 @@ export function syncVipEquipmentCache(profile) {
             features: equipment.breakdown.length,
             fromDescription: equipment.breakdown.some(b => b.source === 'description' || b.source === 'match')
         });
-        try {
-            localStorage.setItem(PRICE_COHORT_CACHE_PREFIX + '_updated', String(Date.now()));
-        } catch (e) { /* noop */ }
+        // Andere Detail-Tabs rechnen auf dieses Signal hin neu und melden sich
+        // selbst wieder. Ohne die Prüfung läuft das zwischen zwei Tabs endlos.
+        if (changed) notifyCohortCacheUpdated();
     }
 }
 
@@ -3112,8 +3211,9 @@ export function renderSrpPriceBadge(card, rating, loading) {
         return;
     }
     if (!rating || !rating.ok) {
+        // Markierung bleibt: sonst rechnet jede DOM-Änderung die Karte erneut.
+        // Neue Vergleichsdaten heben sie in syncCohortCacheFromSearchPage auf.
         badge.remove();
-        delete card.dataset.mobiledePriceRated;
         return;
     }
     const unsure = ratingUnsureReason(rating);

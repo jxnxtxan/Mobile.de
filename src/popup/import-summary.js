@@ -1,3 +1,17 @@
+/** Name der ersten Liste mit einem unbrauchbaren Eintrag, sonst ''. */
+function findInvalidImportList(obj) {
+    const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
+    const stringList = v => v == null || (Array.isArray(v) && v.every(x => typeof x === 'string'));
+    const optionalString = v => v == null || typeof v === 'string';
+    const rules = {
+        suchKonfigurationen: e => optionalString(e.anzeige) && stringList(e.begriffe) && stringList(e.verboten),
+        techDataKonfigurationen: e => optionalString(e.begriff),
+        mergeGruppenConfig: e => optionalString(e.basis) && stringList(e.order)
+    };
+    return Object.keys(rules).find(key =>
+        Array.isArray(obj[key]) && !obj[key].every(e => isObject(e) && rules[key](e))) || '';
+}
+
 /**
  * Kurzfassung einer Konfig-Datei vor dem Import: was sie enthält und ob sie
  * überhaupt nach einer Konfiguration aussieht. Der Import ersetzt sonst ohne
@@ -14,6 +28,10 @@ export function summarizeConfigImport(text, currentSchema) {
     }
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
         return { ok: false, message: 'Kein Konfigurations-Objekt erkannt.' };
+    }
+    const invalid = findInvalidImportList(obj);
+    if (invalid) {
+        return { ok: false, message: 'Ungültiger Eintrag in „' + invalid + '“ — nichts importiert.' };
     }
     const parts = [];
     const count = (arr, one, many) => arr.length + ' ' + (arr.length === 1 ? one : many);

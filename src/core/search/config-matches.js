@@ -1,6 +1,6 @@
 import { cleanText, tokenize } from '../text/normalize.js';
 import { isManualScope } from '../../config/ordering.js';
-import { getMaxWordGap, isForbiddenInWindow, matchInTokens } from '../match/engine.js';
+import { getMaxWordGap, isForbiddenInWindow, isNegatedMatch, matchInTokens } from '../match/engine.js';
 
 export function begriffMatchScore(begriff) {
     return tokenize(begriff).length;
@@ -41,7 +41,7 @@ export function collectConfigMatches(sources, configs) {
                 if (parts.length === 0) continue;
                 const maxGap = getMaxWordGap(parts.length);
                 const window = matchInTokens(src.tokens, parts, maxGap, compound);
-                if (!window) continue;
+                if (!window || isNegatedMatch(src.tokens, window)) continue;
                 if (cfg.verboten && cfg.verboten.length > 0) {
                     const forbiddenParts = cfg.verboten
                         .map(v => cleanText(v))

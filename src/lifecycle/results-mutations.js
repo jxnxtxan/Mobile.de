@@ -66,6 +66,10 @@ export function mutationAffectsPageContent(mutation) {
 
     if (isIgnoredNode(mutation.target)) return false;
 
+    // Ausschließlich eigene Elemente ein- oder ausgehängt: keine Seitenänderung.
+    const elements = [...mutation.addedNodes, ...mutation.removedNodes].filter(n => n.nodeType === 1);
+    if (elements.length && elements.every(isIgnoredNode)) return false;
+
     for (const node of mutation.addedNodes) {
         if (node.nodeType === 1 && !isIgnoredNode(node)) return true;
     }
